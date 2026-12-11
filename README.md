@@ -21,12 +21,11 @@ claude
 ### Einmalige Einrichtung pro Rechner
 
 ```bash
-# Smoke-Tests
-pip install playwright && playwright install chromium
-
-# Plugins, die .claude/settings.json erwartet
-claude plugin install game-design@claude-game-studiokit --scope project
+bash tools/setup.sh           # prüft und installiert Playwright, Chromium, Plugins; testet das Template
+bash tools/setup.sh --check   # nur prüfen
 ```
+
+Oder in Claude Code einfach: „Richte die Umgebung ein". Die Anleitung dafür steht in `CLAUDE.md` unter „Installation".
 
 Später, nach der Engine-Entscheidung für Godot, in `.claude/settings.json` auf `true` setzen und installieren:
 

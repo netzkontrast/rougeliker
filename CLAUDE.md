@@ -14,6 +14,37 @@ Sprache: Prosa und Doku auf Deutsch, Code und Bezeichner auf Englisch.
 
 Slash-Commands: `/proto <slug> <idee>` → bauen · `/playtest <slug>` → Feedback + Entscheidung.
 
+## Installation
+
+**Zu Beginn jeder Session in einer neuen Umgebung** (neuer Rechner, Cloud-Session, frischer Clone)
+zuerst prüfen, dann bei Bedarf installieren:
+
+```bash
+bash tools/setup.sh --check   # nur prüfen, Exit 1 wenn etwas fehlt
+bash tools/setup.sh           # fehlende Teile installieren, danach Smoke-Test des Templates
+```
+
+Das Script ist idempotent und installiert nur, was fehlt:
+
+| Schritt | Was | Manuell, falls das Script scheitert |
+|---|---|---|
+| 1 | Python ≥ 3.10 | nicht automatisch, User fragen (`brew install python` / `apt install python3`) |
+| 2 | Playwright (Python) | `python3 -m pip install --user playwright` |
+| 3 | Chromium für Playwright | `python3 -m playwright install chromium` (Linux ohne Libs: `--with-deps`, braucht sudo → User fragen) |
+| 4 | Plugin `game-design@claude-game-studiokit` | `claude plugin marketplace add tielur/claude-game-studiokit` dann `claude plugin install game-design@claude-game-studiokit --scope project` |
+| 5 | Smoke-Test `prototypes/_template` | ohne Netz: `python3 tools/smoke_test.py prototypes/_template --rot <pfad>/rot.min.js` |
+
+Regeln dafür:
+
+- Nichts mit `sudo` ausführen, ohne zu fragen. Kein globales `pip install` außerhalb von `--user`.
+- Nach einer Plugin-Installation braucht die laufende Session `/reload-plugins`, sonst sind die
+  `game-design:*`-Skills erst in der nächsten Session da.
+- In Cloud-Sessions werden lokal installierte Plugins nicht übernommen. Dort fehlt das Plugin ggf.,
+  das ist kein Fehler: die gevendorten Skills unter `.claude/skills/` reichen für die Arbeit.
+- Godot-Plugins erst installieren, wenn die Engine-Entscheidung gefallen ist (siehe README).
+- Ein neues Plugin oder Tool wird in **drei** Stellen eingetragen: `.claude/settings.json`,
+  `PLUGINS` in `tools/setup.sh` und die Tabelle oben.
+
 ## Struktur
 
 ```
@@ -32,7 +63,7 @@ third_party/            Lizenzen gevendorter Skills, nicht editieren
 - Screenshot ansehen
 - `git status`: nur `prototypes/<slug>/` (und ggf. HANDOVER) geändert
 
-Erstmalig: `pip install playwright && playwright install chromium`.
+Fehlt etwas davon: `bash tools/setup.sh` (siehe Installation).
 
 ## Code-Regeln für Prototypen
 
