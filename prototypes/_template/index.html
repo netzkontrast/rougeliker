@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rougeliker — Prototyp</title>
+<script src="https://cdn.jsdelivr.net/npm/rot-js@2.2.1/dist/rot.min.js"></script>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0b0b0f; color: #ccc; font: 14px/1.4 ui-monospace, Menlo, Consolas, monospace;
+         display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+  #hud { display: flex; gap: 18px; flex-wrap: wrap; }
+  #hud b { color: #fff; }
+  #log { width: min(100%, 960px); min-height: 7.5em; white-space: pre-line; }
+  #debug { color: #6c6; display: none; }
+  #game canvas { max-width: 100%; height: auto; }
+  .hint { color: #666; font-size: 12px; }
+  button { font: inherit; }
+</style>
+</head>
+<body>
+<div id="hud"></div>
+<div id="game"></div>
+<div id="debug"></div>
+<div id="log"></div>
+<div class="hint">Bewegen: Pfeile / WASD / hjklyubn / Numpad · Warten: . oder 5 · Neustart: R (gleicher Seed) · Neuer Seed: N · Debug: `</div>
+<script>
+"use strict";
+
+// ─── TUNABLES — a retune is a one-line change here ────────────────────────
+const T = {
+  mapW: 60, mapH: 28, fovRadius: 8,
+  player: { hp: 20, atk: [2, 5] },
+  enemy:  { hp: 6, atk: [1, 3], perDepth: 3, perDepthGrowth: 1 },
+  potions: { perDepth: 2, heal: 6 },
+};
+
+// ─── State ─────────────────────────────────────────────────────────────────
+const params = new URLSearchParams(location.search);
+let seed = Number(params.get("seed")) || Math.floor(Math.random() * 1e9);
+const display = new ROT.Display({ width: T.mapW, height: T.mapH, fontSize: 18, forceSquareRatio: true });
+document.getElementById("game").appendChild(display.getContainer());
+
+let S; // whole run state, rebuilt by newRun()
+const key = (x, y) => x + "," + y;
+
+function newRun(withSeed) {
+  seed = withSeed;
+  ROT.RNG.setSeed(seed);
+  S = {
+    depth: 0, turn: 0, kills: 0, over: false, debug: false, log: [],
+    player: { x: 0, y: 0, hp: T.player.hp, maxHp: T.player.hp, atk: T.player.atk, name: "Du" },
+  };
+  history.replaceState(null, "", "?seed=" + seed);
+  nextLevel();
+  say(`Seed ${seed}. Finde die Treppe (>).`);
+}
+
+function nextLevel() {
+  S.depth++;
+  S.map = new Set(); S.explored = new Set(); S.visible = new Set();
+  S.enemies = []; S.items = [];
+  const digger = new ROT.Map.Digger(T.mapW, T.mapH);
+  digger.create((x, y, wall) => { if (!wall) S.map.add(key(x, y)); });
+  const rooms = digger.getRooms();
+  const [px, py] = rooms[0].getCenter();
+  Object.assign(S.player, { x: px, y: py });
+  const [sx, sy] = rooms[rooms.length - 1].getCenter();
+  S.stairs = { x: sx, y: sy };
+
+  const startRoom = rooms[0];
+  const inStart = (x, y) => x >= startRoom.getLeft() && x <= startRoom.getRight()
+                         && y >= startRoom.getTop() && y <= startRoom.getBottom();
+  const free = [...S.map].map(k => k.split(",").map(Number))
+    .filter(([x, y]) => !inStart(x, y) && !(x === sx && y === sy));
+  const take = () => free.splice(Math.floor(ROT.RNG.getUniform() * free.length), 1)[0];
+
+  const nEnemies = T.enemy.perDepth + (S.depth - 1) * T.enemy.perDepthGrowth;
+  for (let i = 0; i < nEnemies && free.length; i++) {
+    const [x, y] = take();
+    S.enemies.push({ x, y, hp: T.enemy.hp, atk: T.enemy.atk, name: "Goblin", awake: false });
+  }
+  for (let i = 0; i < T.potions.perDepth && free.length; i++) {
+    const [x, y] = take();
+    S.items.push({ x, y, kind: "potion" });
+  }
+  computeFov();
+  if (S.depth > 1) say(`Ebene ${S.depth}.`);
+}
+
+// ─── Rules ─────────────────────────────────────────────────────────────────
+const passable = (x, y) => S.map.has(key(x, y));
+const enemyAt = (x, y) => S.enemies.find(e => e.x === x && e.y === y);
+
+function computeFov() {
+  S.visible.clear();
+  const fov = new ROT.FOV.PreciseShadowcasting((x, y) => passable(x, y));
+  fov.compute(S.player.x, S.player.y, T.fovRadius, (x, y) => {
+    S.visible.add(key(x, y)); S.explored.add(key(x, y));
+  });
+}
+
+function attack(a, d) {
+  const dmg = ROT.RNG.getUniformInt(a.atk[0], a.atk[1]);
+  d.hp -= dmg;
+  say(`${a.name} trifft ${d.name} (${dmg}).`);
+  if (d.hp <= 0 && d !== S.player) {
+    S.enemies = S.enemies.filter(e => e !== d); S.kills++;
+    say(`${d.name} stirbt.`);
+  }
+}
+
+function playerAct(dx, dy) {
+  if (S.over) return;
+  const p = S.player, tx = p.x + dx, ty = p.y + dy;
+  const target = enemyAt(tx, ty);
+  if (dx || dy) {
+    if (target) attack(p, target);
+    else if (passable(tx, ty)) { p.x = tx; p.y = ty; }
+    else return; // bumping a wall costs no turn
+  }
+  S.turn++;
+  pickUp();
+  if (p.x === S.stairs.x && p.y === S.stairs.y) { nextLevel(); draw(); return; }
+  enemiesAct();
+  computeFov();
+  if (p.hp <= 0) die();
+  draw();
+}
+
+function pickUp() {
+  const p = S.player;
+  const it = S.items.find(i => i.x === p.x && i.y === p.y);
+  if (!it) return;
+  S.items = S.items.filter(i => i !== it);
+  const before = p.hp;
+  p.hp = Math.min(p.maxHp, p.hp + T.potions.heal);
+  say(`Trank: +${p.hp - before} HP.`);
+}
+
+function enemiesAct() {
+  const p = S.player;
+  for (const e of S.enemies) {
+    if (S.visible.has(key(e.x, e.y))) e.awake = true; // symmetric: you see it, it sees you
+    if (!e.awake) continue;
+    if (Math.max(Math.abs(e.x - p.x), Math.abs(e.y - p.y)) === 1) { attack(e, p); continue; }
+    const path = [];
+    const astar = new ROT.Path.AStar(p.x, p.y,
+      (x, y) => passable(x, y) && (!enemyAt(x, y) || (x === e.x && y === e.y)), { topology: 8 });
+    astar.compute(e.x, e.y, (x, y) => path.push([x, y]));
+    const step = path[1];
+    if (step && !(step[0] === p.x && step[1] === p.y) && !enemyAt(step[0], step[1])) {
+      e.x = step[0]; e.y = step[1];
+    }
+  }
+}
+
+function die() {
+  S.over = true;
+  const run = { seed, depth: S.depth, turns: S.turn, kills: S.kills, at: new Date().toISOString() };
+  try {
+    const runs = JSON.parse(localStorage.getItem("rougeliker.runs") || "[]");
+    runs.push(run); localStorage.setItem("rougeliker.runs", JSON.stringify(runs.slice(-50)));
+  } catch (_) { /* storage unavailable: run log stays in memory only */ }
+  say(`Tot auf Ebene ${S.depth} nach ${S.turn} Zügen, ${S.kills} Kills. [R] gleicher Seed, [N] neuer Seed.`);
+}
+
+// ─── View ──────────────────────────────────────────────────────────────────
+function say(msg) { S.log.push(msg); if (S.log.length > 6) S.log.shift(); }
+
+function draw() {
+  display.clear();
+  const seeAll = S.debug;
+  for (let y = 0; y < T.mapH; y++) for (let x = 0; x < T.mapW; x++) {
+    const k = key(x, y);
+    if (!seeAll && !S.explored.has(k)) continue;
+    const lit = seeAll || S.visible.has(k);
+    if (S.map.has(k)) display.draw(x, y, ".", lit ? "#777" : "#333");
+    else if (lit || S.explored.has(k)) display.draw(x, y, "#", lit ? "#a98" : "#433");
+  }
+  const show = (x, y) => seeAll || S.visible.has(key(x, y));
+  if (seeAll || S.explored.has(key(S.stairs.x, S.stairs.y))) display.draw(S.stairs.x, S.stairs.y, ">", "#ff0");
+  for (const i of S.items) if (show(i.x, i.y)) display.draw(i.x, i.y, "!", "#f6c");
+  for (const e of S.enemies) if (show(e.x, e.y)) display.draw(e.x, e.y, "g", e.awake ? "#f44" : "#a66");
+  display.draw(S.player.x, S.player.y, "@", S.over ? "#844" : "#fff");
+
+  const p = S.player;
+  document.getElementById("hud").innerHTML =
+    `<span>HP <b>${Math.max(0, p.hp)}/${p.maxHp}</b></span><span>Ebene <b>${S.depth}</b></span>` +
+    `<span>Zug <b>${S.turn}</b></span><span>Kills <b>${S.kills}</b></span><span>Seed <b>${seed}</b></span>`;
+  document.getElementById("log").textContent = S.log.join("\n");
+  const dbg = document.getElementById("debug");
+  dbg.style.display = S.debug ? "block" : "none";
+  dbg.textContent = `DEBUG enemies=${S.enemies.length} awake=${S.enemies.filter(e => e.awake).length} items=${S.items.length}`;
+}
+
+// ─── Input ─────────────────────────────────────────────────────────────────
+const MOVES = {
+  ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
+  w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0],
+  k: [0, -1], j: [0, 1], h: [-1, 0], l: [1, 0], y: [-1, -1], u: [1, -1], b: [-1, 1], n: [1, 1],
+  8: [0, -1], 2: [0, 1], 4: [-1, 0], 6: [1, 0], 7: [-1, -1], 9: [1, -1], 1: [-1, 1], 3: [1, 1],
+  ".": [0, 0], 5: [0, 0],
+};
+window.addEventListener("keydown", ev => {
+  if (ev.key === "R") { newRun(seed); draw(); return; }
+  if (ev.key === "N") { newRun(Math.floor(Math.random() * 1e9)); draw(); return; }
+  if (ev.key === "r" && S.over) { newRun(seed); draw(); return; }
+  if (ev.key === "`") { S.debug = !S.debug; draw(); return; }
+  const m = MOVES[ev.key];
+  if (!m) return;
+  ev.preventDefault();
+  playerAct(m[0], m[1]);
+});
+
+// Test hook for scripted playthroughs (Playwright etc.)
+window.__game = { get state() { return S; }, act: playerAct, newRun: s => { newRun(s); draw(); } };
+
+newRun(seed);
+draw();
+</script>
+</body>
+</html>

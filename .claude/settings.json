@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(git status)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git switch *)",
+      "Bash(git branch *)",
+      "Bash(python3 tools/smoke_test.py *)",
+      "Bash(python3 .claude/skills/game-docs/scripts/check_docs.py *)",
+      "Bash(python3 -m http.server *)",
+      "Bash(cp -r prototypes/_template *)",
+      "Edit(/prototypes/**)",
+      "Edit(/docs/**)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Edit(/third_party/**)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Bash(git push --force *)",
+      "Bash(rm -rf *)"
+    ]
+  },
+  "extraKnownMarketplaces": {
+    "claude-game-studiokit": {
+      "source": { "source": "github", "repo": "tielur/claude-game-studiokit" }
+    },
+    "awesome-gamedev-agent-skills": {
+      "source": { "source": "github", "repo": "gamedev-skills/awesome-gamedev-agent-skills" }
+    },
+    "godot-prompter-marketplace": {
+      "source": { "source": "github", "repo": "jame581/godotprompter" }
+    }
+  },
+  "enabledPlugins": {
+    "game-design@claude-game-studiokit": true,
+    "godot@awesome-gamedev-agent-skills": false,
+    "godot-prompter@godot-prompter-marketplace": false
+  }
+}
